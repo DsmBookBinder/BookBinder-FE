@@ -8,7 +8,7 @@ export type Page<T> = { items: T[]; page: number; page_size: number; total: numb
 export type SearchPage = Page<StudentBook> & { has_next?: boolean };
 
 type User = { id: string; name: string; role: 'student' | 'librarian'; loginId: string; classNo?: string; studentNo?: string; joinedAt: number };
-type BookState = 'owned' | 'requested' | 'rejected' | 'available';
+type BookState = 'owned' | 'requested' | 'rejected' | 'available' | 'unknown';
 export type ServerBook = { id: string; isbn: string | null; title: string; author: string; publisher: string; price: number | null; cover?: string; description: string; owned: boolean; ownership?: StudentBook['ownership']; requestCount?: number; requestState?: BookState; libraryStatus?: string; year?: number | null; pubDate?: string | null; review?: { status: Lowercase<StudentStatus>; reason?: string } | null };
 type RequestEntry = { request: { id: string; createdAt: number }; book: ServerBook; status: Lowercase<StudentStatus>; reason?: string };
 type Notification = { id: string; bookId: string; status: StudentNotification['type']; message: string; read: boolean; createdAt: number };
@@ -64,7 +64,7 @@ function bookOut(book: ServerBook): StudentBook {
   return {
     id: book.id, isbn: book.isbn, title: book.title, author: book.author, publisher: book.publisher,
     cover_url: book.cover, description: book.description, price: book.price, ownership,
-    requestable: Boolean(book.isbn) && ownership === 'NOT_OWNED' && book.requestState === 'available',
+    requestable: Boolean(book.isbn) && ownership !== 'OWNED' && book.requestState === 'available',
     request_count: book.requestCount ?? 0, libraryStatus: book.libraryStatus,
   };
 }
@@ -81,7 +81,7 @@ async function requestEntries() {
 export const studentApi = {
   session: async () => {
     const response = await fetchApi('/me', { cache: 'no-store' });
-    return { user: userOut(await response.json() as User), demo: response.headers.get('X-BookBinder-Data') === 'demo' };
+    return { user: userOut(await response.json() as User) };
   },
   login: async (loginId: string, password: string) => userOut((await write<{ user: User }>('/auth/login', 'POST', { loginId, password })).user),
   adminLogin: async (loginId: string, password: string) => userOut((await write<{ user: User }>('/auth/admin/login', 'POST', { loginId, password })).user),

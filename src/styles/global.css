@@ -613,6 +613,38 @@ textarea.input {
 .table__row--selected {
   background: var(--accent-tint);
 }
+.table__row--ownership-unknown {
+  background: #fff8df;
+}
+.table__row--ownership-unknown.table__row--selected {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.ownership-warning {
+  position: relative;
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #ffedb3;
+  color: #624400;
+  font-size: 12px;
+}
+.ownership-warning__hint {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  left: 0;
+  width: 188px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #624400;
+  color: #fff;
+  visibility: hidden;
+}
+.table__row--ownership-unknown:hover .ownership-warning__hint,
+.ownership-warning:focus .ownership-warning__hint {
+  visibility: visible;
+}
 .cell-sub {
   font-size: 12px;
   color: var(--text-muted);

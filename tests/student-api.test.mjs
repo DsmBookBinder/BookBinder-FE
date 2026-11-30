@@ -38,16 +38,19 @@ test('server and network errors are surfaced without inventing success', async (
   await assert.rejects(studentApi.requests(), (e) => e instanceof ApiError && e.code === 'NETWORK_ERROR');
 });
 
-test('ISBN-less DLS entries keep their detail ID; unknown titles remain blocked', async () => {
+test('ISBN-less DLS entries keep their detail ID; request eligibility follows the server state', async () => {
   globalThis.fetch = async (url) => {
     if (url.endsWith('/books/dls-opaque')) return json({ id: 'dls-opaque', isbn: null, owned: true, ownership: 'OWNED' });
-    return json({ id: '9780306406157', isbn: '9780306406157', owned: false, ownership: 'UNKNOWN', requestState: 'available' });
+    const isbn = url.split('/').at(-1);
+    const requestState = isbn === '9780306406157' ? 'available' : 'unknown';
+    return json({ id: isbn, isbn, owned: false, ownership: 'UNKNOWN', requestState });
   };
   const book = await studentApi.detail('dls-opaque');
   assert.equal(book.id, 'dls-opaque');
   assert.equal(book.isbn, null);
   assert.equal(book.ownership, 'OWNED');
-  assert.equal((await studentApi.detail('9780306406157')).requestable, false);
+  assert.equal((await studentApi.detail('9780306406157')).requestable, true);
+  assert.equal((await studentApi.detail('9780140328721')).requestable, false);
 });
 
 

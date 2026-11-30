@@ -5,7 +5,7 @@ import { Intro } from '../pages/Intro';
 import { ApiError, studentApi, type StudentUser } from './api';
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '요청을 처리하지 못했어요.';
-type Session = { user: StudentUser; demo: boolean };
+type Session = { user: StudentUser };
 export type LiveContext = Session & { refreshUnread: () => Promise<void>; updateUser: (user: StudentUser) => void };
 
 export function LiveShell() {
@@ -39,7 +39,7 @@ export function LiveShell() {
 
   if (session === undefined) return <main className="main"><p>로그인 상태를 확인하고 있어요.</p></main>;
   if (!session) {
-    if (home) return <div className="app"><Header live /><Outlet context={null} /></div>;
+    if (home) return <div className="app"><Header /><Outlet context={null} /></div>;
     const login = adminPage ? '/admin/login' : '/login';
     return failure
       ? <main className="main"><p role="alert">{failure}</p><Link to={login}>로그인</Link></main>
@@ -52,7 +52,7 @@ export function LiveShell() {
   }
 
   return <div className="app">
-    <Header live account={{ role: admin ? 'librarian' : 'student', name: session.user.name, classNo: session.user.grade_class }} liveUnread={unreadCount} />
+    <Header account={{ role: admin ? 'librarian' : 'student', name: session.user.name, classNo: session.user.grade_class }} unread={unreadCount} />
     {allowed ? <Outlet context={{ ...session, refreshUnread, updateUser }} /> : (
       <main className="main"><p role="alert">{adminPage ? '관리자 전용 화면이에요.' : '학생 전용 화면이에요.'}</p>
         <Link to={admin ? '/admin/requests' : '/books'}>내 화면으로 이동</Link>
@@ -64,5 +64,5 @@ export function LiveShell() {
 export function LiveHome() {
   const context = useOutletContext<LiveContext | null>();
   const role = context ? context.user.role === 'LIBRARIAN' ? 'librarian' : 'student' : null;
-  return <Intro live liveRole={role} />;
+  return <Intro role={role} />;
 }

@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link, useOutletContext, useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { BookCover, HoldingTag, StatusBadge } from "../../components/ui";
 import { won } from "../../lib/format";
-import { requestBook, useDb } from "../../store/db";
-import { currentUser, requestCount, requestStateFor } from "../../store/selectors";
 import { studentApi, type ServerBook } from "../../student-api/api";
-import type { LiveContext } from "../../student-api/StudentRoutes";
 
 const BUTTON_LABEL = {
   available: "이 책 신청하기",
@@ -15,17 +12,14 @@ const BUTTON_LABEL = {
   unknown: "소장 여부 확인 불가",
 } as const;
 
-export function BookDetail({ live = false }: { live?: boolean }) {
-  const session = useOutletContext<LiveContext | null>();
-  const db = useDb();
-  const user = currentUser(db);
+export function BookDetail() {
   const { bookId } = useParams();
   const [error, setError] = useState("");
   const [remote, setRemote] = useState<ServerBook | null>(null);
-  const [loading, setLoading] = useState(live);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (!live || !bookId) return;
+    if (!bookId) return;
     let active = true;
     setRemote(null);
     setLoading(true);
@@ -38,9 +32,9 @@ export function BookDetail({ live = false }: { live?: boolean }) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [live, bookId]);
+  }, [bookId]);
 
-  const book = live ? remote : db.books.find((b) => b.id === bookId);
+  const book = remote;
 
   if (!book) {
     return (
@@ -52,20 +46,12 @@ export function BookDetail({ live = false }: { live?: boolean }) {
     );
   }
 
-  const localBook = live ? undefined : db.books.find((item) => item.id === book.id);
-  const state = live
-    ? remote?.ownership === "UNKNOWN" ? "unknown" : remote?.requestState ?? "unknown"
-    : localBook && user ? requestStateFor(db, localBook, user.id) : "unknown";
-  const review = live ? remote?.review : db.reviews[book.id];
-  const count = live ? remote?.requestCount ?? 0 : requestCount(db, book.id);
+  const state = book.requestState ?? "unknown";
+  const review = book.review;
+  const count = book.requestCount ?? 0;
 
   const handleRequest = async () => {
     if (state !== "available" || saving) return;
-    if (!live) {
-      const result = requestBook(book.id);
-      setError(result.ok ? "" : result.error);
-      return;
-    }
     setSaving(true);
     setError("");
     try {
@@ -89,7 +75,7 @@ export function BookDetail({ live = false }: { live?: boolean }) {
 
         <div className="detail__body">
           <div className="row" style={{ gap: 8 }}>
-            {state === "unknown" ? <span className="tag">소장 미확인</span> : <HoldingTag owned={book.owned} />}
+            {remote?.ownership === "UNKNOWN" || state === "unknown" ? <span className="tag">소장 미확인</span> : <HoldingTag owned={book.owned} />}
             {review && !book.owned && <StatusBadge status={review.status} />}
           </div>
           <h1 className="detail__title">{book.title}</h1>
@@ -118,7 +104,7 @@ export function BookDetail({ live = false }: { live?: boolean }) {
             </p>
           )}
           {state === "rejected" && review?.reason && <p className="form-error">반려 사유: {review.reason}</p>}
-          {session?.demo && state === "available" && <p className="request-card__note">이 책은 시연용으로 신청할 수 있어요.</p>}
+          {remote?.ownership === "UNKNOWN" && state === "available" && <p className="request-card__note">신청을 접수하면 관리자가 교내 소장 여부를 확인해요.</p>}
           <p className="request-card__note">
             {state === "requested" ? (
               <>

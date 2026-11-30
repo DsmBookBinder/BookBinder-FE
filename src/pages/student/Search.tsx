@@ -1,12 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, useOutletContext, useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { BookCover, HoldingTag, Pagination, Segmented } from "../../components/ui";
 import { won } from "../../lib/format";
-import { useDb } from "../../store/db";
-import { currentUser, popularBooks, requestCount, requestStateFor } from "../../store/selectors";
-import type { Book } from "../../types";
 import { studentApi, type ServerBook } from "../../student-api/api";
-import type { LiveContext } from "../../student-api/StudentRoutes";
 
 type Scope = "all" | "owned";
 type Sort = "relevance" | "popular";
@@ -20,22 +16,7 @@ const SCOPE_OPTIONS: { value: Scope; label: string }[] = [
 
 const DISABLED_LABEL = { owned: "소장 중", requested: "신청 완료", rejected: "반려된 도서", unknown: "소장 여부 확인 불가" } as const;
 
-/** 검색어의 모든 단어가 들어 있어야 하고, 제목 > 저자 > 그 외 순으로 점수를 준다. 0이면 불일치. */
-function relevance(book: Book, words: string[]): number {
-  let score = 0;
-  for (const word of words) {
-    if (book.title.toLowerCase().includes(word)) score += 3;
-    else if (book.author.toLowerCase().includes(word)) score += 2;
-    else if (`${book.publisher} ${book.isbn} ${book.description}`.toLowerCase().includes(word)) score += 1;
-    else return 0;
-  }
-  return score;
-}
-
-export function Search({ live = false }: { live?: boolean }) {
-  const session = useOutletContext<LiveContext | null>();
-  const db = useDb();
-  const user = currentUser(db);
+export function Search() {
   const [params, setParams] = useSearchParams();
 
   // 검색 조건을 주소에 두어, 상세 화면에서 뒤로 왔을 때 그대로 남게 한다
@@ -53,7 +34,6 @@ export function Search({ live = false }: { live?: boolean }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!live) return;
     setRemote(null);
     setError("");
     if (waiting) { setLoading(false); return; }
@@ -67,14 +47,13 @@ export function Search({ live = false }: { live?: boolean }) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [live, waiting, query, scope, sort, requested]);
+  }, [waiting, query, scope, sort, requested]);
 
   useEffect(() => {
-    if (!live) return;
     let active = true;
     studentApi.popularEntries().then(({ items }) => { if (active) setRanking(items); }).catch(() => {});
     return () => { active = false; };
-  }, [live]);
+  }, []);
 
   const update = (patch: Record<string, string>) => {
     const next = new URLSearchParams(params);
@@ -91,19 +70,13 @@ export function Search({ live = false }: { live?: boolean }) {
     update({ q: input.trim() });
   };
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const localMatches = live || waiting ? [] : db.books
-    .filter((book) => scope === "all" || book.owned)
-    .map((book) => ({ book, score: words.length ? relevance(book, words) : 1, count: requestCount(db, book.id) }))
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => (sort === "popular" ? b.count - a.count : 0) || b.score - a.score);
-  const total = live ? remote?.total ?? 0 : localMatches.length;
+  const total = remote?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const page = live ? remote?.page ?? 1 : Math.min(requested, pageCount);
-  const visible = waiting ? [] : live
-    ? (remote?.items ?? []).map((book) => ({ book, count: book.requestCount ?? 0, state: book.ownership === "UNKNOWN" ? "unknown" as const : book.requestState ?? "unknown" as const }))
-    : localMatches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map(({ book, count }) => ({ book, count, state: requestStateFor(db, book, user!.id) }));
-  const popular = waiting ? [] : live ? ranking : popularBooks(db, 5);
+  const page = remote?.page ?? 1;
+  const visible = waiting ? [] : (remote?.items ?? []).map((book) => ({
+    book, count: book.requestCount ?? 0, state: book.requestState ?? "unknown" as const,
+  }));
+  const popular = waiting ? [] : ranking;
 
   return (
     <main className="main">
@@ -163,12 +136,12 @@ export function Search({ live = false }: { live?: boolean }) {
                     <Link to={`/books/${book.id}`} className="ellipsis">
                       {book.title}
                     </Link>
-                    {scope === "all" && (state === "unknown" ? <span className="tag">소장 미확인</span> : <HoldingTag owned={book.owned} />)}
+                    {scope === "all" && (book.ownership === "UNKNOWN" || state === "unknown" ? <span className="tag">소장 미확인</span> : <HoldingTag owned={book.owned} />)}
                   </div>
                   <span>
                     {book.author || "저자 미상"} · {book.publisher || "출판사 미상"}{book.year ? ` · ${book.year}` : ""}
                   </span>
-                  {"libraryStatus" in book && book.libraryStatus && <span>교내 목록 반출 당시: {book.libraryStatus}</span>}
+                  {book.libraryStatus && <span>교내 목록 반출 당시: {book.libraryStatus}</span>}
                   <span>{won(book.price)}</span>
                 </div>
                 {scope === "all" && <div className="result__side">
@@ -209,7 +182,7 @@ export function Search({ live = false }: { live?: boolean }) {
             )}
           </div>
           <p className="card card--note">
-            {session?.demo ? "시연 모드에서는 소장 여부가 확인되지 않은 책도 신청할 수 있어요." : "교내 소장 목록을 먼저 확인하고, 없는 책은 전체 도서에서 찾아 신청할 수 있어요."}
+            교내 소장 목록을 먼저 확인해 주세요. 소장 미확인 도서도 신청할 수 있고, 관리자가 소장 여부를 확인해요.
           </p>
         </aside>
       </div>

@@ -1,23 +1,18 @@
 import { useState, type FormEvent } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { parseStudentNumber } from "../lib/studentNumber";
-import { signup, useDb } from "../store/db";
-import { currentUser, homePathFor } from "../store/selectors";
 import { ApiError, studentApi } from "../student-api/api";
 
 const EMPTY = { name: "", loginId: "", password: "", password2: "", studentNo: "" };
 type FieldName = keyof typeof EMPTY;
 
-export function Signup({ live = false }: { live?: boolean }) {
-  const user = currentUser(useDb());
+export function Signup() {
   const navigate = useNavigate();
   const [values, setValues] = useState(EMPTY);
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const student = parseStudentNumber(values.studentNo);
-
-  if (!live && user) return <Navigate to={homePathFor(user)} replace />;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -35,12 +30,7 @@ export function Signup({ live = false }: { live?: boolean }) {
     const data = { ...values, name: values.name.trim(), loginId: values.loginId.trim(), studentNo: student.studentNo };
     setBusy(true);
     try {
-      if (live) {
-        await studentApi.signup(data);
-      } else {
-        const result = signup({ ...data, role: "student", classNo: student.classNo });
-        if (!result.ok) { setErrors({ loginId: result.error }); return; }
-      }
+      await studentApi.signup(data);
       navigate("/login", { state: { notice: "가입이 완료됐어요. 로그인해 주세요." } });
     } catch (err) {
       setError(err instanceof Error ? err.message : "가입하지 못했어요.");

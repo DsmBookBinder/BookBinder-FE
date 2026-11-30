@@ -2,27 +2,11 @@ import { useEffect, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router";
 import { Pagination, StatusBadge } from "../../components/ui";
 import { timeAgo } from "../../lib/format";
-import { markAllNotificationsRead, markNotificationRead, useDb } from "../../store/db";
-import { currentUser } from "../../store/selectors";
-import type { Notification } from "../../types";
 import { PAGE_SIZE, studentApi } from "../../student-api/api";
 import type { LiveContext } from "../../student-api/StudentRoutes";
 
-function message(notification: Notification, title: string): string {
-  switch (notification.status) {
-    case "approved":
-      return `‘${title}’ 신청이 승인되었어요.`;
-    case "purchased":
-      return `‘${title}’ 구매가 완료되어 대출할 수 있어요.`;
-    case "rejected":
-      return `‘${title}’ 신청이 반려되었어요.${notification.reason ? ` (사유: ${notification.reason})` : ""}`;
-  }
-}
-
-export function Notifications({ live = false }: { live?: boolean }) {
-  const db = useDb();
-  const session = useOutletContext<LiveContext | null>();
-  const user = currentUser(db);
+export function Notifications() {
+  const session = useOutletContext<LiveContext>();
   const navigate = useNavigate();
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -32,25 +16,20 @@ export function Notifications({ live = false }: { live?: boolean }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!live) return;
     let active = true;
     studentApi.notifications(page, unreadOnly).then((result) => {
       if (active) setRemote(result);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [live, page, unreadOnly, revision]);
+  }, [page, unreadOnly, revision]);
 
-  const mine = live ? [] : db.notifications.filter((n) => n.userId === user?.id).sort((a, b) => b.createdAt - a.createdAt);
-  const unread = live ? remote?.unread_count ?? 0 : mine.filter((n) => !n.read).length;
-  const entries = unreadOnly ? mine.filter((n) => !n.read) : mine;
-  const pageSize = live ? remote?.page_size ?? PAGE_SIZE : PAGE_SIZE;
-  const pageCount = Math.max(1, Math.ceil((live ? remote?.total ?? 0 : entries.length) / pageSize));
-  const current = live ? remote?.page ?? 1 : Math.min(page, pageCount);
-  const visible = live
-    ? (remote?.items ?? []).map((n) => ({ id: n.id, bookId: n.bookId, status: n.type, read: n.is_read, createdAt: n.created_at, text: n.message }))
-    : entries.slice((current - 1) * pageSize, current * pageSize).map((n) => ({
-        ...n, text: message(n, db.books.find((b) => b.id === n.bookId)?.title ?? "삭제된 도서"),
-      }));
+  const unread = remote?.unread_count ?? 0;
+  const pageSize = remote?.page_size ?? PAGE_SIZE;
+  const pageCount = Math.max(1, Math.ceil((remote?.total ?? 0) / pageSize));
+  const current = remote?.page ?? 1;
+  const visible = (remote?.items ?? []).map((n) => ({
+    id: n.id, bookId: n.bookId, status: n.type, read: n.is_read, createdAt: n.created_at, text: n.message,
+  }));
 
   function select(unreadOnly: boolean) {
     setError("");
@@ -63,9 +42,8 @@ export function Notifications({ live = false }: { live?: boolean }) {
     setError("");
     setBusy(true);
     try {
-      if (live && !notification.read) await studentApi.read(notification.id);
-      if (!live) markNotificationRead(notification.id);
-      void session?.refreshUnread();
+      if (!notification.read) await studentApi.read(notification.id);
+      void session.refreshUnread();
       navigate(`/books/${encodeURIComponent(notification.bookId)}`);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "알림을 읽음 처리하지 못했어요.");
@@ -74,12 +52,11 @@ export function Notifications({ live = false }: { live?: boolean }) {
 
   async function markAll() {
     if (busy) return;
-    if (!live) { markAllNotificationsRead(); return; }
     setError("");
     setBusy(true);
     try {
       await studentApi.readAll();
-      await session?.refreshUnread();
+      await session.refreshUnread();
       setPage(1);
       setRevision((n) => n + 1);
     } catch (failure) {

@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import { DownloadIcon, StatCard, StatusBadge, Table } from "../../components/ui";
-import { downloadXlsx } from "../../lib/export";
 import { fileStamp, STATUS_LABEL, won } from "../../lib/format";
-import { setPrice, setQuantity, useDb } from "../../store/db";
-import { bookRows } from "../../store/selectors";
 import type { Status } from "../../types";
 import { downloadBlob, librarianApi, type BudgetRow, type BudgetStatus, type LiveBudgetData } from "../../student-api/api";
 
@@ -14,30 +11,8 @@ const EXPECTED_STATUSES: BudgetStatus[] = ["pending", "approved", "rejected"];
 const PERIOD_LABEL: Record<Period, string> = { semester: "이번 학기", year: "올해", all: "전체 기간" };
 const CHART_MONTHS = 6;
 
-/** 1학기는 3월, 2학기는 9월에 시작한다 (1~2월은 전년도 2학기). */
-function periodStart(period: Period, now: Date): number {
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  if (period === "all") return -Infinity;
-  if (period === "year") return new Date(year, 0, 1).getTime();
-  if (month >= 8) return new Date(year, 8, 1).getTime();
-  if (month >= 2) return new Date(year, 2, 1).getTime();
-  return new Date(year - 1, 8, 1).getTime();
-}
-
 type Expense = Pick<BudgetRow, "book" | "review">;
 const subtotal = (row: Expense) => (row.book.price ?? 0) * row.review.quantity;
-const sum = (rows: Expense[]) => rows.reduce((total, row) => total + subtotal(row), 0);
-
-/** 최근 6개월의 월별 금액. 도서는 첫 신청이 들어온 달에 속한다. */
-function monthlyAmounts(rows: (Expense & { firstAt: number })[], now: Date) {
-  return Array.from({ length: CHART_MONTHS }, (_, i) => {
-    const start = new Date(now.getFullYear(), now.getMonth() - (CHART_MONTHS - 1 - i), 1);
-    const end = new Date(start.getFullYear(), start.getMonth() + 1, 1);
-    const inMonth = rows.filter((row) => row.firstAt >= start.getTime() && row.firstAt < end.getTime());
-    return { label: `${start.getMonth() + 1}월`, amount: sum(inMonth), books: inMonth.length };
-  });
-}
 
 function MonthlyChart({ months }: { months: LiveBudgetData["monthly"] }) {
   // 가리킨 달이 없으면 6개월 전체 합계를 보여 준다
@@ -77,8 +52,8 @@ function MonthlyChart({ months }: { months: LiveBudgetData["monthly"] }) {
   );
 }
 
-function BudgetTable({ rows, editable, empty, live = false, busy = false, save }: {
-  rows: Expense[]; editable: boolean; empty: string; live?: boolean; busy?: boolean;
+function BudgetTable({ rows, editable, empty, busy = false, save }: {
+  rows: Expense[]; editable: boolean; empty: string; busy?: boolean;
   save?: (id: string, field: "price" | "quantity", value: number | null) => void;
 }) {
   return (
@@ -89,7 +64,7 @@ function BudgetTable({ rows, editable, empty, live = false, busy = false, save }
           <div role="cell">{row.book.title}</div>
           <div role="cell"><StatusBadge status={row.review.status} /></div>
           <div role="cell">
-            {live && editable ? (
+            {editable ? (
               <input key={row.book.price ?? "unknown"} type="number" className="qty qty--price" min={0} max={2_147_483_647} step={1} disabled={busy}
                 defaultValue={row.book.price ?? ""} placeholder="가격 입력" aria-label={`${row.book.title} 단가`}
                 onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
@@ -99,26 +74,12 @@ function BudgetTable({ rows, editable, empty, live = false, busy = false, save }
                 }} />
             ) : row.book.price !== null ? (
               won(row.book.price)
-            ) : editable ? (
-              <input
-                type="number"
-                className="qty qty--price"
-                min={0}
-                step={100}
-                placeholder="가격 입력"
-                aria-label={`${row.book.title} 단가`}
-                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-                onBlur={(e) => {
-                  const price = Number(e.target.value);
-                  if (e.target.value && price > 0) setPrice(row.book.id, Math.round(price));
-                }}
-              />
             ) : (
               <span className="muted">가격 미정</span>
             )}
           </div>
           <div role="cell">
-            {live && editable ? (
+            {editable ? (
               <input key={row.review.quantity} type="number" min={0} max={2_147_483_647} step={1} required className="qty" disabled={busy}
                 defaultValue={row.review.quantity} aria-label={`${row.book.title} 구매 수량`}
                 onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
@@ -126,15 +87,6 @@ function BudgetTable({ rows, editable, empty, live = false, busy = false, save }
                   const value = Number(event.target.value);
                   if (event.target.validity.valid && value !== row.review.quantity) save?.(row.book.id, "quantity", value);
                 }} />
-            ) : editable ? (
-              <input
-                type="number"
-                className="qty"
-                min={0}
-                aria-label={`${row.book.title} 구매 수량`}
-                value={row.review.quantity}
-                onChange={(e) => setQuantity(row.book.id, Number(e.target.value))}
-              />
             ) : (
               `${row.review.quantity}권`
             )}
@@ -146,8 +98,7 @@ function BudgetTable({ rows, editable, empty, live = false, busy = false, save }
   );
 }
 
-export function Budget({ live = false }: { live?: boolean }) {
-  const db = useDb();
+export function Budget() {
   const [included, setIncluded] = useState<ReadonlySet<BudgetStatus>>(new Set<BudgetStatus>(["pending", "approved"]));
   const [period, setPeriod] = useState<Period>("semester");
 
@@ -157,24 +108,20 @@ export function Budget({ live = false }: { live?: boolean }) {
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
-    if (!live) return;
     let active = true;
     librarianApi.budget(period, [...included]).then((result) => {
       if (active) setRemote(result);
     }).catch((failure: Error) => { if (active) setError(failure.message); });
     return () => { active = false; };
-  }, [live, period, included, revision]);
+  }, [period, included, revision]);
 
-  const allRows = live ? [] : bookRows(db);
-  const start = periodStart(period, new Date());
-  const inPeriod = allRows.filter((row) => row.latestAt >= start);
-  const expected = live ? remote?.expected ?? [] : inPeriod.filter((row) => row.review.status !== "purchased" && included.has(row.review.status));
-  const purchased = live ? remote?.purchased ?? [] : inPeriod.filter((row) => row.review.status === "purchased");
-  const missingPrice = live ? remote?.missingPriceCount ?? 0 : expected.filter((row) => row.book.price === null).length;
-  const sumOf = (status: Status) => live ? remote?.statusTotals[status] ?? 0 : sum(inPeriod.filter((row) => row.review.status === status));
-  const months = remote?.monthly ?? monthlyAmounts(allRows.filter((row) => row.review.status === "purchased" || included.has(row.review.status)), new Date());
-  const expectedTotal = live ? remote?.expectedTotal ?? 0 : sum(expected);
-  const purchasedTotal = live ? remote?.purchasedTotal ?? 0 : sum(purchased);
+  const expected = remote?.expected ?? [];
+  const purchased = remote?.purchased ?? [];
+  const missingPrice = remote?.missingPriceCount ?? 0;
+  const sumOf = (status: Status) => remote?.statusTotals[status] ?? 0;
+  const months = remote?.monthly ?? [];
+  const expectedTotal = remote?.expectedTotal ?? 0;
+  const purchasedTotal = remote?.purchasedTotal ?? 0;
   const includedLabel = EXPECTED_STATUSES.filter((status) => included.has(status)).map((status) => STATUS_LABEL[status]).join(" + ");
 
   const toggleStatus = (status: BudgetStatus) => {
@@ -197,28 +144,12 @@ export function Budget({ live = false }: { live?: boolean }) {
   }
 
   const handleExport = async () => {
-    if (live) {
-      if (busy) return;
-      setBusy(true);
-      setError("");
-      try { downloadBlob(await librarianApi.budgetExport(period, [...included]), `예상예산_${fileStamp()}.xlsx`); }
-      catch (failure) { setError(failure instanceof Error ? failure.message : "엑셀을 내보내지 못했어요."); }
-      finally { setBusy(false); }
-      return;
-    }
-    const toCells = (kind: string) => (row: Expense) =>
-      [kind, row.book.title, STATUS_LABEL[row.review.status], row.book.price, row.review.quantity, row.book.price === null ? null : subtotal(row)];
-    void downloadXlsx(
-      `예상예산_${fileStamp()}.xlsx`,
-      ["구분", "도서명", "상태", "단가", "구매 수량", "소계"],
-      [
-        ...expected.map(toCells("예상")),
-        ...purchased.map(toCells("구매완료")),
-        ["예상 예산 합계", null, null, null, null, sum(expected)],
-        ["구매완료 합계", null, null, null, null, sum(purchased)],
-      ],
-      [16, 32, 10, 12, 10, 14],
-    );
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try { downloadBlob(await librarianApi.budgetExport(period, [...included]), `예상예산_${fileStamp()}.xlsx`); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "엑셀을 내보내지 못했어요."); }
+    finally { setBusy(false); }
   };
 
   return (
@@ -265,7 +196,7 @@ export function Budget({ live = false }: { live?: boolean }) {
       <div className="budget-layout">
         <div className="budget-layout__table stack">
           <h2 className="section-title">예상 예산 도서</h2>
-          <BudgetTable editable rows={expected} live={live} busy={busy} save={save} empty={live && !remote && !error ? "불러오는 중…" : "선택한 조건에 해당하는 도서가 없어요."} />
+          <BudgetTable editable rows={expected} busy={busy} save={save} empty={!remote && !error ? "불러오는 중…" : "선택한 조건에 해당하는 도서가 없어요."} />
           <h2 className="section-title">구매완료 도서</h2>
           <BudgetTable editable={false} rows={purchased} empty="이 기간에 구매완료된 도서가 없어요." />
         </div>

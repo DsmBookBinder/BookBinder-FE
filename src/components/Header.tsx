@@ -1,6 +1,4 @@
 import { Link, NavLink } from "react-router";
-import { useDb } from "../store/db";
-import { currentUser, unreadCount } from "../store/selectors";
 import type { Role } from "../types";
 
 const STUDENT_NAV = [
@@ -15,16 +13,11 @@ const LIBRARIAN_NAV = [
   { to: "/mypage", label: "마이페이지" },
 ];
 
-export function Header({ live = false, account = null, liveUnread = 0 }: {
-  live?: boolean;
+export function Header({ account: user = null, unread = 0 }: {
   account?: { name: string; role: Role; classNo?: string } | null;
-  liveUnread?: number;
+  unread?: number;
 }) {
-  const db = useDb();
-  const localUser = live ? null : currentUser(db);
-  const user = live ? account : localUser;
   const isLibrarian = user?.role === "librarian";
-  const unread = live ? liveUnread : localUser && !isLibrarian ? unreadCount(db, localUser.id) : 0;
 
   return (
     <header className="header">

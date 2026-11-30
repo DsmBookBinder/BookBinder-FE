@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { DownloadIcon, Pagination, StatusBadge, Table } from "../../components/ui";
-import { downloadXlsx } from "../../lib/export";
-import { fileStamp, formatDate, formatShortDate, STATUS_LABEL, won } from "../../lib/format";
-import { canTransition, revertStatus, setStatus, useDb } from "../../store/db";
-import { bookRows } from "../../store/selectors";
+import { fileStamp, formatShortDate, STATUS_LABEL, won } from "../../lib/format";
 import type { Status } from "../../types";
 import { downloadBlob, librarianApi, type AdminBooks, type LibrarianEntry } from "../../student-api/api";
 
@@ -23,20 +20,6 @@ type Sort = "latest" | "count" | "title";
 const PAGE_SIZE = 6;
 const STATUSES: Status[] = ["pending", "approved", "rejected", "purchased"];
 const NO_FILTERS: Filters = { status: "all", from: "", to: "", classNo: "all", q: "" };
-
-function matches(row: LibrarianEntry, filters: Filters): boolean {
-  if (filters.status !== "all" && row.review.status !== filters.status) return false;
-  if (filters.classNo !== "all" && !row.requesters.some((u) => u.classNo === filters.classNo)) return false;
-  if (filters.from || filters.to) {
-    const from = filters.from ? new Date(`${filters.from}T00:00:00`).getTime() : -Infinity;
-    const to = filters.to ? new Date(`${filters.to}T23:59:59.999`).getTime() : Infinity;
-    if (!row.requests.some((r) => r.createdAt >= from && r.createdAt <= to)) return false;
-  }
-  const q = filters.q.trim().toLowerCase();
-  if (!q) return true;
-  const haystack = [row.book.title, row.book.author, ...row.requesters.flatMap((u) => [u.name, u.studentNo ?? ""])];
-  return haystack.join(" ").toLowerCase().includes(q);
-}
 
 /** 구매완료는 검토 결과로는 '승인'이다. 구매 여부는 별도 컬럼에서 보여 준다. */
 const reviewStatus = (status: Status): Exclude<Status, "purchased"> => (status === "purchased" ? "approved" : status);
@@ -73,23 +56,20 @@ function RejectModal({ count, onConfirm, onClose, failure }: { count: number; fa
   );
 }
 
-export function Requests({ live = false }: { live?: boolean }) {
-  const db = useDb();
+export function Requests() {
   const [draft, setDraft] = useState<Filters>(NO_FILTERS);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [sort, setSort] = useState<Sort>("latest");
   const [page, setPage] = useState(1);
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [rejecting, setRejecting] = useState<string[] | null>(null);
   const [remote, setRemote] = useState<AdminBooks | null>(null);
   const [selectedRemote, setSelectedRemote] = useState<ReadonlyMap<string, LibrarianEntry>>(new Map());
   const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(live);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!live) return;
     let active = true;
     setLoading(true);
     librarianApi.books(new URLSearchParams({ ...filters, sort, page: String(page), pageSize: String(PAGE_SIZE) }))
@@ -104,52 +84,35 @@ export function Requests({ live = false }: { live?: boolean }) {
       }).catch((failure: Error) => { if (active) { setError(failure.message); setRemote(null); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [live, filters, sort, page, revision]);
+  }, [filters, sort, page, revision]);
 
-  const rows = live ? [] : bookRows(db);
-  // bookRows는 최신순으로 온다. 신청 수가 같으면 최신순이 유지된다.
-  const filtered = rows
-    .filter((row) => matches(row, filters))
-    .sort((a, b) => (sort === "count" ? b.requests.length - a.requests.length : sort === "title" ? a.book.title.localeCompare(b.book.title, "ko") : 0));
-  const total = live ? remote?.total ?? 0 : filtered.length;
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const currentPage = live ? remote?.page ?? 1 : Math.min(page, pageCount);
-  const visible = live ? remote?.items ?? [] : filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  // 필터가 바뀌어 보이지 않게 된 줄은 선택에서 제외한다
-  const selectedRows = live ? [...selectedRemote.values()] : filtered.filter((row) => selected.has(row.book.id));
+  const pageCount = Math.max(1, Math.ceil((remote?.total ?? 0) / PAGE_SIZE));
+  const currentPage = remote?.page ?? 1;
+  const visible = remote?.items ?? [];
+  const selectedRows = [...selectedRemote.values()];
   const allVisibleSelected = visible.length > 0 && visible.every((row) => isSelected(row.book.id));
-
-  const classOptions = live ? remote?.classOptions ?? [] : [...new Set(db.users.flatMap((u) => u.classNo ?? []))].sort();
-  const countOf = (status: Status) => live ? remote?.summary[status] ?? 0 : rows.filter((row) => row.review.status === status).length;
-  function isSelected(id: string) { return live ? selectedRemote.has(id) : selected.has(id); }
+  const classOptions = remote?.classOptions ?? [];
+  const countOf = (status: Status) => remote?.summary[status] ?? 0;
+  function isSelected(id: string) { return selectedRemote.has(id); }
   const selectedIdsFor = (action: Action) =>
-    selectedRows.filter((row) => canTransition(row.review.status, action)).map((row) => row.book.id);
+    selectedRows.filter((row) => row.review.status === (action === "purchased" ? "approved" : "pending")).map((row) => row.book.id);
 
   const applyFilters = (next: Filters) => {
     setError("");
-    if (live) setSelectedRemote(new Map());
+    setSelectedRemote(new Map());
     setFilters(next);
     setDraft(next);
     setPage(1);
   };
 
   const toggle = (ids: string[], on: boolean) => {
-    if (live) {
-      setSelectedRemote((previous) => {
-        const next = new Map(previous);
-        if (on) {
-          for (const row of visible) if (ids.includes(row.book.id)) next.set(row.book.id, row);
-        } else for (const id of ids) next.delete(id);
-        return next;
-      });
-      return;
-    }
-    const next = new Set(selected);
-    for (const id of ids) {
-      if (on) next.add(id);
-      else next.delete(id);
-    }
-    setSelected(next);
+    setSelectedRemote((previous) => {
+      const next = new Map(previous);
+      if (on) {
+        for (const row of visible) if (ids.includes(row.book.id)) next.set(row.book.id, row);
+      } else for (const id of ids) next.delete(id);
+      return next;
+    });
   };
 
   async function applyRemote(ids: string[], change: () => Promise<{ changed: number }>) {
@@ -171,48 +134,20 @@ export function Requests({ live = false }: { live?: boolean }) {
   const act = (ids: string[], action: Action, reason?: string) => {
     if (busy) return;
     if (action === "rejected" && reason === undefined) { setError(""); setRejecting(ids); return; }
-    if (live) { void applyRemote(ids, () => librarianApi.changeStatus(ids, action, reason)); return; }
-    setStatus(ids, action, reason);
-    toggle(ids, false);
-    setRejecting(null);
+    void applyRemote(ids, () => librarianApi.changeStatus(ids, action, reason));
   };
 
-  const revert = (ids: string[]) => {
-    if (live) { void applyRemote(ids, () => librarianApi.revert(ids)); return; }
-    revertStatus(ids);
-    toggle(ids, false);
-  };
+  const revert = (ids: string[]) => { void applyRemote(ids, () => librarianApi.revert(ids)); };
 
   const handleExport = async () => {
-    if (live) {
-      if (busy) return;
-      setBusy(true);
-      setError("");
-      try {
-        const { status: _status, ...selection } = filters;
-        downloadBlob(await librarianApi.schoolExport({ ...selection, sort }), `구입예정도서목록_${fileStamp()}.xlsx`);
-      } catch (failure) { setError(failure instanceof Error ? failure.message : "엑셀을 내보내지 못했어요."); }
-      finally { setBusy(false); }
-      return;
-    }
-    void downloadXlsx(
-      `신청도서목록_${fileStamp()}.xlsx`,
-      ["도서명", "저자", "출판사", "ISBN", "가격", "신청 수", "신청 학생", "최근 신청일", "검토 결과", "구매 여부", "반려 사유"],
-      filtered.map((row) => [
-        row.book.title,
-        row.book.author,
-        row.book.publisher,
-        row.book.isbn,
-        row.book.price,
-        row.requests.length,
-        row.requesters.map((u) => `${u.name}(${u.classNo ?? "-"})`).join(", "),
-        formatDate(row.latestAt),
-        STATUS_LABEL[reviewStatus(row.review.status)],
-        purchaseLabel(row.review.status),
-        row.review.reason ?? "",
-      ]),
-      [32, 22, 16, 16, 10, 8, 40, 12, 10, 10, 40],
-    );
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const { status: _status, ...selection } = filters;
+      downloadBlob(await librarianApi.schoolExport({ ...selection, sort }), `구입예정도서목록_${fileStamp()}.xlsx`);
+    } catch (failure) { setError(failure instanceof Error ? failure.message : "엑셀을 내보내지 못했어요."); }
+    finally { setBusy(false); }
   };
 
   const bulkButton = (action: Action, label: string) => {
@@ -232,14 +167,14 @@ export function Requests({ live = false }: { live?: boolean }) {
           <p className="page-desc">학생들이 신청한 도서를 검토하고 조치하세요.</p>
         </div>
         <div className="spacer" />
-        <button type="button" className="btn btn--primary" disabled={busy || loading || (live ? !remote?.summary.approved : total === 0)} onClick={() => void handleExport()}>
+        <button type="button" className="btn btn--primary" disabled={busy || loading || !remote?.summary.approved} onClick={() => void handleExport()}>
           <DownloadIcon />
-          {live ? "승인 도서 발주 엑셀" : "엑셀 내보내기"}
+          승인 도서 발주 엑셀
         </button>
       </div>
 
       <div className="card summary">
-        <span>전체 <b>{live ? remote?.summary.total ?? 0 : rows.length}</b>건</span>
+        <span>전체 <b>{remote?.summary.total ?? 0}</b>건</span>
         {STATUSES.map((status) => (
           <div key={status} className="summary__item">
             <StatusBadge status={status} />
@@ -259,7 +194,7 @@ export function Requests({ live = false }: { live?: boolean }) {
           >
             <option value="latest">최신순</option>
             <option value="count">신청 수 순</option>
-            {live && <option value="title">도서명순</option>}
+            <option value="title">도서명순</option>
           </select>
         </label>
       </div>
@@ -334,14 +269,24 @@ export function Requests({ live = false }: { live?: boolean }) {
         {!loading && visible.map((row) => {
           const { book, review } = row;
           const rowSelected = isSelected(book.id);
+          const ownershipUnknown = book.ownership === "UNKNOWN";
+          const ownershipHintId = `ownership-hint-${book.id}`;
           return (
-            <div key={book.id} className={rowSelected ? "table__row table__row--selected" : "table__row"} role="row">
+            <div key={book.id} className={`table__row${ownershipUnknown ? " table__row--ownership-unknown" : ""}${rowSelected ? " table__row--selected" : ""}`} role="row">
               <div role="cell">
                 <input type="checkbox" className="checkbox" aria-label={`${book.title} 선택`} checked={rowSelected} onChange={(e) => toggle([book.id], e.target.checked)} />
               </div>
               <div role="cell">
                 <div style={{ fontWeight: 600 }}>{book.title}</div>
                 <div className="cell-sub">{book.author} · {book.publisher}</div>
+                {ownershipUnknown && (
+                  <span className="ownership-warning" tabIndex={0} aria-describedby={ownershipHintId}>
+                    소장 미확인
+                    <span id={ownershipHintId} className="ownership-warning__hint" role="tooltip">
+                      소장 미확인 도서예요. 처리 전에 교내 소장 여부를 확인해 주세요.
+                    </span>
+                  </span>
+                )}
                 {review.status === "rejected" && review.reason && <div className="cell-sub">사유: {review.reason}</div>}
               </div>
               <div role="cell" className="cell-sm">{book.isbn}</div>

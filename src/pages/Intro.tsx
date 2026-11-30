@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { useDb } from "../store/db";
-import { currentUser } from "../store/selectors";
 import type { Role } from "../types";
 
 const icon = (children: ReactNode) => (
@@ -55,9 +53,7 @@ function HeroArt() {
   );
 }
 
-export function Intro({ live = false, liveRole = null }: { live?: boolean; liveRole?: Role | null }) {
-  const db = useDb();
-  const role = live ? liveRole : currentUser(db)?.role;
+export function Intro({ role = null }: { role?: Role | null }) {
   const isLibrarian = role === "librarian";
 
   return (
